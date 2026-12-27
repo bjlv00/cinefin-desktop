@@ -1,0 +1,5 @@
+node_modules/
+dist/
+*.deb
+*.exe
+.DS_Store

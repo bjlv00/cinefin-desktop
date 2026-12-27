@@ -1,0 +1,66 @@
+{
+  "name": "cinefin-desktop",
+  "version": "1.0.0",
+  "description": "Cliente de escritorio para Jellyfin (con soporte opcional para Elementum) — Linux (.deb) y Windows (.exe)",
+  "license": "GPL-3.0-only",
+  "author": "bjlv00",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist:linux": "electron-builder --linux deb",
+    "dist:win": "electron-builder --win nsis"
+  },
+  "devDependencies": {
+    "electron": "^33.2.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.cinefin.desktop",
+    "productName": "Cinefin",
+    "files": [
+      "main.js",
+      "app/**/*"
+    ],
+    "linux": {
+      "target": [
+        "deb"
+      ],
+      "category": "AudioVideo",
+      "maintainer": "bjlv00 <noreply@users.noreply.github.com>",
+      "synopsis": "Cliente de escritorio para Jellyfin",
+      "description": "Cliente nocturno de código abierto para Jellyfin con soporte opcional para Elementum."
+    },
+    "deb": {
+      "artifactName": "Cinefin-Linux-${version}-${arch}.deb",
+      "depends": [
+        "libgtk-3-0",
+        "libnotify4",
+        "libnss3",
+        "libxss1",
+        "libxtst6",
+        "xdg-utils",
+        "libatspi2.0-0",
+        "libuuid1",
+        "libsecret-1-0"
+      ]
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "Cinefin-Windows-Setup-${version}.exe"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Cinefin"
+    }
+  }
+}
