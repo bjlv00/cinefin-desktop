@@ -1,6 +1,6 @@
 {
   "name": "cinefin-desktop",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "description": "Cliente de escritorio para Jellyfin (con soporte opcional para Elementum) — Linux (.deb) y Windows (.exe)",
   "license": "GPL-3.0-only",
   "author": "bjlv00",
