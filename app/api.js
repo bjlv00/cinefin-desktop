@@ -1,6 +1,8 @@
 (function () {
   const STORE_KEY = 'cinefin_web_state_v1';
   const DEFAULT_FIELDS = 'Overview,Genres,ProductionLocations,CommunityRating,CriticRating,OfficialRating,DateCreated,PremiereDate,PrimaryImageAspectRatio,People,OriginalTitle,MediaSources';
+  const INSIGHTS_FIELDS = 'Genres,ProductionLocations,CommunityRating,PremiereDate,PrimaryImageAspectRatio,People';
+  const INSIGHTS_FIELDS_LITE = 'Genres,ProductionLocations,CommunityRating,PremiereDate,PrimaryImageAspectRatio';
   const DETAIL_FIELDS = DEFAULT_FIELDS + ',Taglines,Studios,Tags,MediaStreams,RecursiveItemCount,ChildCount,ProviderIds,RemoteTrailers,Chapters,Trickplay';
 
   const COUNTRY_ES = {
@@ -68,11 +70,21 @@
     if (!base) throw new Error('Servidor no configurado');
     const headers = Object.assign({ 'Authorization': authHeader(), 'Accept': 'application/json' }, opts.headers || {});
     if (opts.body && !headers['Content-Type']) headers['Content-Type'] = 'application/json';
-    const res = await fetch(base + path, Object.assign({}, opts, { headers }));
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    if (res.status === 204) return null;
-    const ct = res.headers.get('content-type') || '';
-    return ct.includes('json') ? res.json() : res.text();
+    const timeoutMs = opts.timeoutMs || 45000;
+    const ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
+    try {
+      const fetchOpts = Object.assign({}, opts, { headers });
+      delete fetchOpts.timeoutMs;
+      if (ctrl && !fetchOpts.signal) fetchOpts.signal = ctrl.signal;
+      const res = await fetch(base + path, fetchOpts);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (res.status === 204) return null;
+      const ct = res.headers.get('content-type') || '';
+      return ct.includes('json') ? res.json() : res.text();
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
   }
 
   function qs(obj) {
@@ -136,6 +148,10 @@
   }
 
   let lastFestivalIdx = -1;
+  let insightsCache = null;
+  let insightsKey = '';
+  let insightsPromise = null;
+  let insightsPeopleMissing = false;
 
   window.CinefinAPI = {
     get state() { return state; },
@@ -443,22 +459,90 @@
     reportStopped: (itemId, plan, ticks) => req('/Sessions/Playing/Stopped', { method: 'POST', body: JSON.stringify({ ItemId: itemId, MediaSourceId: plan.source.Id, PlaySessionId: plan.playSessionId, PositionTicks: ticks }) }).catch(() => {}),
 
     // Cached full movie library for cinephile insights (Six Degrees, Atlas, DNA, Film History, Pause "Seen In")
-    _insightsCache: null,
-    _insightsKey: '',
-    clearInsightsCache() { this._insightsCache = null; this._insightsKey = ''; },
-    async getLibraryMoviesForInsights() {
+    clearInsightsCache() {
+      insightsCache = null;
+      insightsKey = '';
+      insightsPromise = null;
+      insightsPeopleMissing = false;
+    },
+    insightsPeopleMissing: () => insightsPeopleMissing,
+    async getLibraryMoviesForInsights(onProgress = null) {
       const key = `${state.serverUrl}|${state.userId}`;
-      if (this._insightsCache && this._insightsKey === key) return this._insightsCache;
-      const res = await this.getItems({
-        IncludeItemTypes: 'Movie',
-        SortBy: 'ProductionYear,SortName',
-        SortOrder: 'Ascending',
-        Limit: 1200
+      if (insightsCache && insightsKey === key) {
+        if (onProgress) onProgress(insightsCache.length, insightsCache.length);
+        return insightsCache;
+      }
+      if (insightsPromise && insightsKey === key) return insightsPromise;
+
+      insightsKey = key;
+      const runFetch = async () => {
+        const all = [];
+        const maxTotal = 2500;
+        let pageSize = 150;
+        let startIndex = 0;
+        let totalCount = null;
+        let useLiteFields = false;
+        let peopleMissing = false;
+
+        const fetchPage = (start, lim, lite) => req(`/Users/${state.userId}/Items?` + qs({
+          IncludeItemTypes: 'Movie',
+          Recursive: true,
+          SortBy: 'ProductionYear,SortName',
+          SortOrder: 'Ascending',
+          StartIndex: start,
+          Limit: lim,
+          Fields: lite ? INSIGHTS_FIELDS_LITE : INSIGHTS_FIELDS,
+          EnableImageTypes: 'Primary',
+          EnableUserData: true
+        }), { timeoutMs: 45000 });
+
+        while (startIndex < maxTotal) {
+          let res;
+          try {
+            res = await fetchPage(startIndex, pageSize, useLiteFields);
+          } catch (err) {
+            if (pageSize > 50) {
+              pageSize = 50;
+              try {
+                res = await fetchPage(startIndex, pageSize, useLiteFields);
+              } catch (err2) {
+                if (!useLiteFields) {
+                  useLiteFields = true;
+                  peopleMissing = true;
+                  res = await fetchPage(startIndex, pageSize, true);
+                } else {
+                  throw err2;
+                }
+              }
+            } else if (!useLiteFields) {
+              useLiteFields = true;
+              peopleMissing = true;
+              res = await fetchPage(startIndex, pageSize, true);
+            } else {
+              throw err;
+            }
+          }
+          const pageItems = res?.Items || [];
+          if (typeof res?.TotalRecordCount === 'number') totalCount = res.TotalRecordCount;
+          if (!pageItems.length) break;
+          all.push(...pageItems);
+          startIndex += pageItems.length;
+          if (onProgress) onProgress(all.length, totalCount != null ? Math.min(totalCount, maxTotal) : all.length);
+          if (totalCount != null && startIndex >= totalCount) break;
+        }
+
+        const deduped = [...new Map(all.map(m => [m.Id, m])).values()];
+        insightsPeopleMissing = peopleMissing;
+        insightsCache = deduped;
+        insightsKey = key;
+        return deduped;
+      };
+
+      const p = runFetch().finally(() => {
+        if (insightsPromise === p) insightsPromise = null;
       });
-      const items = res.Items || [];
-      this._insightsCache = items;
-      this._insightsKey = key;
-      return items;
+      insightsPromise = p;
+      return p;
     },
 
     // Local Home cache for instant startup

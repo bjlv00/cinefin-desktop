@@ -1355,11 +1355,53 @@
     document.getElementById('go-sum').onclick = () => go('summary');
   }
 
+  function renderExplorerError(view, title, msg, onRetry) {
+    const en = API.state.lang === 'en';
+    view.innerHTML = `<div class="page-pad" style="display:flex;flex-direction:column;gap:16px;max-width:680px">
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+        <button class="btn" id="ex-err-back">← ${esc(T().back)}</button>
+        <button class="btn" id="ex-err-home">⌂ ${en ? 'Home' : 'Inicio'}</button>
+      </div>
+      <div><div class="eyebrow">${en ? 'LOAD ERROR' : 'ERROR AL CARGAR'}</div><h1 style="margin:4px 0 0">${esc(title)}</h1></div>
+      <div class="card-panel" style="display:flex;flex-direction:column;gap:12px">
+        <div style="color:var(--text-sec)">${esc(msg || (en ? 'Could not load your movie library from Jellyfin.' : 'No se pudo cargar tu biblioteca de películas desde Jellyfin.'))}</div>
+        <div><button class="btn primary" id="ex-err-retry">↻ ${esc(T().retry)}</button></div>
+      </div>
+    </div>`;
+    document.getElementById('ex-err-back').onclick = goBack;
+    document.getElementById('ex-err-home').onclick = goHome;
+    document.getElementById('ex-err-retry').onclick = () => {
+      API.clearInsightsCache();
+      onRetry();
+    };
+  }
+
   // ---- #1 Six Degrees of Cinema (BFS over local library movie-person graph) ----
   async function renderSixDegrees(view) {
     const en = API.state.lang === 'en';
-    view.innerHTML = `<div class="page-pad"><div class="eyebrow">${en ? 'LOADING LIBRARY…' : 'INDEXANDO FILMOTECA…'}</div><h1>${en ? 'Six degrees of cinema' : 'Seis grados de cine'}</h1></div>`;
-    const movies = await API.getLibraryMoviesForInsights().catch(() => []);
+    const title = en ? 'Six degrees of cinema' : 'Seis grados de cine';
+    view.innerHTML = `<div class="page-pad" style="display:flex;flex-direction:column;gap:14px">
+      <div style="display:flex;gap:10px;align-items:center"><button class="btn" id="sd-l-back">← ${esc(T().back)}</button><button class="btn" id="sd-l-home">⌂ ${en ? 'Home' : 'Inicio'}</button></div>
+      <div class="eyebrow" id="sd-prog">${en ? 'INDEXING LIBRARY…' : 'INDEXANDO FILMOTECA…'}</div>
+      <h1 style="margin:0">${esc(title)}</h1>
+      ${loaderHtml(en ? 'Building connection graph…' : 'Construyendo grafo de conexiones…')}
+    </div>`;
+    document.getElementById('sd-l-back').onclick = goBack;
+    document.getElementById('sd-l-home').onclick = goHome;
+
+    let movies;
+    try {
+      movies = await API.getLibraryMoviesForInsights((done, total) => {
+        const el = document.getElementById('sd-prog');
+        if (el) el.textContent = `${en ? 'INDEXING LIBRARY…' : 'INDEXANDO FILMOTECA…'} ${done}${total > done ? ` / ${total}` : ''}`;
+      });
+    } catch (e) {
+      if (route.name === 'sixdegrees') renderExplorerError(view, title, e?.message || String(e), () => renderSixDegrees(view));
+      return;
+    }
+    if (route.name !== 'sixdegrees') return;
+
+    const peopleMissing = API.insightsPeopleMissing();
     const movieById = new Map(movies.map(m => [m.Id, m]));
     const personMeta = new Map();
     const adj = new Map();
@@ -1367,16 +1409,39 @@
       if (!adj.has(a)) adj.set(a, []);
       adj.get(a).push(b);
     };
+    const connectedMovies = [];
     movies.forEach(m => {
       const mKey = 'm:' + m.Id;
+      let added = false;
       (m.People || []).slice(0, 14).forEach(p => {
         if (!p.Id || !p.Name) return;
         const pKey = 'p:' + p.Id;
         if (!personMeta.has(p.Id)) personMeta.set(p.Id, p);
         addEdge(mKey, pKey);
         addEdge(pKey, mKey);
+        added = true;
       });
+      if (added) connectedMovies.push(m);
     });
+
+    if (!movies.length || connectedMovies.length < 2) {
+      view.innerHTML = `<div class="page-pad" style="display:flex;flex-direction:column;gap:16px;max-width:680px">
+        <div style="display:flex;gap:10px;align-items:center"><button class="btn" id="sd-e-back">← ${esc(T().back)}</button><button class="btn" id="sd-e-home">⌂ ${en ? 'Home' : 'Inicio'}</button></div>
+        <div><div class="eyebrow">${movies.length} ${en ? 'FILMS' : 'PELÍCULAS'}</div><h1 style="margin:4px 0 0">${esc(title)}</h1></div>
+        <div class="card-panel" style="display:flex;flex-direction:column;gap:12px">
+          <div style="color:var(--text-sec)">${peopleMissing
+            ? (en ? 'Your Jellyfin server could not return cast/director data for the full library.' : 'Tu servidor Jellyfin no pudo devolver los datos de reparto y dirección de toda la biblioteca.')
+            : (en ? 'Not enough movies with cast/director metadata were found to build the graph.' : 'No hay suficientes películas con datos de reparto y dirección para construir el grafo.')}</div>
+          <div><button class="btn primary" id="sd-e-retry">↻ ${esc(T().retry)}</button></div>
+        </div>
+      </div>`;
+      document.getElementById('sd-e-back').onclick = goBack;
+      document.getElementById('sd-e-home').onclick = goHome;
+      document.getElementById('sd-e-retry').onclick = () => { API.clearInsightsCache(); renderSixDegrees(view); };
+      return;
+    }
+
+    const sortedMovies = [...connectedMovies].sort((a, b) => (a.Name || '').localeCompare(b.Name || '', 'es'));
 
     const bfs = (startId, endId) => {
       if (!startId || !endId || startId === endId) return startId === endId ? ['m:' + startId] : null;
@@ -1401,20 +1466,31 @@
       return null;
     };
 
-    let selA = movies[0]?.Id || '', selB = movies[Math.min(1, movies.length - 1)]?.Id || '';
+    let selA = sortedMovies[0]?.Id || '', selB = sortedMovies[Math.min(1, sortedMovies.length - 1)]?.Id || '';
     const pickRandomPair = () => {
-      if (movies.length < 2) return;
-      const i = Math.floor(Math.random() * movies.length);
-      let j = Math.floor(Math.random() * movies.length);
-      if (j === i) j = (i + 1) % movies.length;
-      selA = movies[i].Id; selB = movies[j].Id;
+      if (connectedMovies.length < 2) return;
+      let fallbackA = selA, fallbackB = selB;
+      for (let attempt = 0; attempt < 30; attempt++) {
+        const i = Math.floor(Math.random() * connectedMovies.length);
+        let j = Math.floor(Math.random() * connectedMovies.length);
+        if (j === i) j = (i + 1) % connectedMovies.length;
+        const aId = connectedMovies[i].Id, bId = connectedMovies[j].Id;
+        if (attempt === 0) { fallbackA = aId; fallbackB = bId; }
+        const p = bfs(aId, bId);
+        if (p) {
+          const deg = Math.floor((p.length - 1) / 2);
+          fallbackA = aId; fallbackB = bId;
+          if (deg >= 2 && deg <= 5) break;
+        }
+      }
+      selA = fallbackA; selB = fallbackB;
     };
     pickRandomPair();
 
     const paint = () => {
       const path = (selA && selB) ? bfs(selA, selB) : null;
       const degrees = path ? Math.floor((path.length - 1) / 2) : null;
-      const optionsHtml = (chosen) => movies.slice(0, 600).map(m => `<option value="${esc(m.Id)}" ${m.Id === chosen ? 'selected' : ''}>${esc(m.Name)}${m.ProductionYear ? ` (${m.ProductionYear})` : ''}</option>`).join('');
+      const optionsHtml = (chosen) => sortedMovies.map(m => `<option value="${esc(m.Id)}" ${m.Id === chosen ? 'selected' : ''}>${esc(m.Name)}${m.ProductionYear ? ` (${m.ProductionYear})` : ''}</option>`).join('');
       const chainHtml = path
         ? `<div class="eyebrow" style="color:var(--accent-focus);margin-bottom:6px">${degrees} ${degrees === 1 ? (en ? 'DEGREE' : 'GRADO') : (en ? 'DEGREES OF SEPARATION' : 'GRADOS DE SEPARACIÓN')}</div>
            <div class="deg-chain">${path.map((node, idx) => {
@@ -1439,7 +1515,7 @@
           <button class="btn" id="sd-back">← ${esc(T().back)}</button>
           <button class="btn" id="sd-home">⌂ ${en ? 'Home' : 'Inicio'}</button>
         </div>
-        <div><div class="eyebrow">${en ? 'LOCAL FILM GRAPH' : 'GRAFO DE TU FILMOTECA'} · ${movies.length} ${en ? 'FILMS' : 'PELÍCULAS'}</div><h1 style="margin:4px 0 0">${en ? 'Six degrees of cinema' : 'Seis grados de cine'}</h1></div>
+        <div><div class="eyebrow">${en ? 'LOCAL FILM GRAPH' : 'GRAFO DE TU FILMOTECA'} · ${connectedMovies.length} ${en ? 'FILMS' : 'PELÍCULAS'}</div><h1 style="margin:4px 0 0">${esc(title)}</h1></div>
         <div class="card-panel" style="display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end">
           <div class="field" style="flex:1;min-width:220px"><label>${en ? 'Origin film (A)' : 'Película A'}</label><select id="sd-a" class="input">${optionsHtml(selA)}</select></div>
           <div class="field" style="flex:1;min-width:220px"><label>${en ? 'Target film (B)' : 'Película B'}</label><select id="sd-b" class="input">${optionsHtml(selB)}</select></div>
@@ -1474,8 +1550,28 @@
   };
   async function renderAtlas(view) {
     const en = API.state.lang === 'en';
-    view.innerHTML = `<div class="page-pad"><div class="eyebrow">${en ? 'LOADING ATLAS…' : 'CARGANDO ATLAS…'}</div><h1>${en ? 'Cinema Atlas' : 'Atlas cinéfilo'}</h1></div>`;
-    const movies = await API.getLibraryMoviesForInsights().catch(() => []);
+    const title = en ? 'Cinema Atlas' : 'Atlas cinéfilo';
+    view.innerHTML = `<div class="page-pad" style="display:flex;flex-direction:column;gap:14px">
+      <div style="display:flex;gap:10px;align-items:center"><button class="btn" id="at-l-back">← ${esc(T().back)}</button><button class="btn" id="at-l-home">⌂ ${en ? 'Home' : 'Inicio'}</button></div>
+      <div class="eyebrow" id="at-prog">${en ? 'LOADING ATLAS…' : 'CARGANDO ATLAS…'}</div>
+      <h1 style="margin:0">${esc(title)}</h1>
+      ${loaderHtml(en ? 'Reading production countries…' : 'Leyendo países de producción…')}
+    </div>`;
+    document.getElementById('at-l-back').onclick = goBack;
+    document.getElementById('at-l-home').onclick = goHome;
+
+    let movies;
+    try {
+      movies = await API.getLibraryMoviesForInsights((done, total) => {
+        const el = document.getElementById('at-prog');
+        if (el) el.textContent = `${en ? 'LOADING ATLAS…' : 'CARGANDO ATLAS…'} ${done}${total > done ? ` / ${total}` : ''}`;
+      });
+    } catch (e) {
+      if (route.name === 'atlas') renderExplorerError(view, title, e?.message || String(e), () => renderAtlas(view));
+      return;
+    }
+    if (route.name !== 'atlas') return;
+
     const byCountry = new Map();
     movies.forEach(m => {
       const seen = new Set();
@@ -1538,10 +1634,10 @@
           <button class="chip ${filterMode==='pending'?'active':''}" data-atf="pending">${en?'Unvisited':'Sin visitar'} (${countries.length - visited})</button>
         </div>
         <div class="atlas-country-grid">
-          ${list.map(c => `<div class="atlas-card ${selectedCountry===c.name?'active':''} ${c.watched===0?'unvisited':''}" data-country="${esc(c.name)}">
+          ${list.length ? list.map(c => `<div class="atlas-card ${selectedCountry===c.name?'active':''} ${c.watched===0?'unvisited':''}" data-country="${esc(c.name)}">
             <div style="display:flex;justify-content:space-between;align-items:center"><strong>${esc(c.name)}</strong><span style="font-size:11px;color:var(--accent)">${c.watched}/${c.total}</span></div>
             <div class="dna-bar-track"><div class="dna-bar-fill" style="width:${Math.round((c.watched/c.total)*100)}%"></div></div>
-          </div>`).join('')}
+          </div>`).join('') : `<div class="card-panel" style="grid-column:1/-1;color:var(--text-sec)">${countries.length === 0 ? (en ? 'No production countries were found in your movie metadata.' : 'No se encontraron países de producción en los metadatos de tus películas.') : (en ? 'No countries match this filter.' : 'Ningún país coincide con este filtro.')}</div>`}
         </div>
         ${selObj ? `<div style="margin-top:6px"><div class="eyebrow">${esc(selObj.name.toUpperCase())} · ${selObj.watched}/${selObj.total} ${en?'WATCHED':'VISTAS'}</div><div class="grid" style="padding:12px 0 0">${selObj.items.sort((a,b)=>(b.CommunityRating||0)-(a.CommunityRating||0)).map(posterCard).join('')}</div></div>` : ''}
       </div>`;
@@ -1557,8 +1653,29 @@
   // ---- #3 Your Cinephile DNA & Blind Spots ("Deudas pendientes") ----
   async function renderDna(view) {
     const en = API.state.lang === 'en';
-    view.innerHTML = `<div class="page-pad"><div class="eyebrow">${en ? 'ANALYZING HISTORY…' : 'ANALIZANDO TU HISTORIAL…'}</div><h1>${en ? 'Your Cinephile DNA' : 'Tu ADN cinéfilo'}</h1></div>`;
-    const movies = await API.getLibraryMoviesForInsights().catch(() => []);
+    const title = en ? 'Your Cinephile DNA' : 'Tu ADN cinéfilo';
+    view.innerHTML = `<div class="page-pad" style="display:flex;flex-direction:column;gap:14px">
+      <div style="display:flex;gap:10px;align-items:center"><button class="btn" id="dna-l-back">← ${esc(T().back)}</button><button class="btn" id="dna-l-home">⌂ ${en ? 'Home' : 'Inicio'}</button></div>
+      <div class="eyebrow" id="dna-prog">${en ? 'ANALYZING HISTORY…' : 'ANALIZANDO TU HISTORIAL…'}</div>
+      <h1 style="margin:0">${esc(title)}</h1>
+      ${loaderHtml(en ? 'Calculating habits and blind spots…' : 'Calculando hábitos y deudas pendientes…')}
+    </div>`;
+    document.getElementById('dna-l-back').onclick = goBack;
+    document.getElementById('dna-l-home').onclick = goHome;
+
+    let movies;
+    try {
+      movies = await API.getLibraryMoviesForInsights((done, total) => {
+        const el = document.getElementById('dna-prog');
+        if (el) el.textContent = `${en ? 'ANALYZING HISTORY…' : 'ANALIZANDO TU HISTORIAL…'} ${done}${total > done ? ` / ${total}` : ''}`;
+      });
+    } catch (e) {
+      if (route.name === 'dna') renderExplorerError(view, title, e?.message || String(e), () => renderDna(view));
+      return;
+    }
+    if (route.name !== 'dna') return;
+
+    const peopleMissing = API.insightsPeopleMissing();
     const played = movies.filter(m => m.UserData?.Played);
     const totalHours = Math.round(played.reduce((a, m) => a + (m.RunTimeTicks || 0), 0) / 36000000000);
     const rated = played.filter(m => m.CommunityRating);
@@ -1614,7 +1731,9 @@
       </div>
       <div class="card-panel" style="display:flex;flex-direction:column;gap:10px">
         <div class="eyebrow">${en ? 'BLIND SPOTS · 4+ FILMS, 0 WATCHED' : 'DEUDAS PENDIENTES · 4+ PELÍCULAS, 0 VISTAS'}</div>
-        <div class="chips wrap">${blindSpots.length ? blindSpots.map(d => `<button class="chip" data-open-person="${esc(d.id)}" data-person-name="${esc(d.name)}">${esc(d.name)} <span style="color:var(--accent)">(${d.total})</span></button>`).join('') : `<span style="color:var(--text-sec)">${en ? 'Impressive! No big blind spots found.' : '¡Impresionante! No tienes grandes directores sin estrenar.'}</span>`}</div>
+        <div class="chips wrap">${peopleMissing
+          ? `<span style="color:var(--text-sec)">${en ? 'Cast and director stats are unavailable on this server response.' : 'Los datos de dirección y reparto no estuvieron disponibles en la respuesta del servidor.'}</span>`
+          : blindSpots.length ? blindSpots.map(d => `<button class="chip" data-open-person="${esc(d.id)}" data-person-name="${esc(d.name)}">${esc(d.name)} <span style="color:var(--accent)">(${d.total})</span></button>`).join('') : `<span style="color:var(--text-sec)">${en ? 'Impressive! No big blind spots found.' : '¡Impresionante! No tienes grandes directores sin estrenar.'}</span>`}</div>
       </div>
     </div>`;
     bindNav(view);
@@ -1625,8 +1744,28 @@
   // ---- #5 History of Cinema Timeline (1895 -> today) ----
   async function renderFilmHistory(view) {
     const en = API.state.lang === 'en';
-    view.innerHTML = `<div class="page-pad"><div class="eyebrow">${en ? 'BUILDING TIMELINE…' : 'PREPARANDO LÍNEA TEMPORAL…'}</div><h1>${en ? 'History of cinema' : 'Historia del cine'}</h1></div>`;
-    const movies = await API.getLibraryMoviesForInsights().catch(() => []);
+    const title = en ? 'History of cinema' : 'Historia del cine';
+    view.innerHTML = `<div class="page-pad" style="display:flex;flex-direction:column;gap:14px">
+      <div style="display:flex;gap:10px;align-items:center"><button class="btn" id="fh-l-back">← ${esc(T().back)}</button><button class="btn" id="fh-l-home">⌂ ${en ? 'Home' : 'Inicio'}</button></div>
+      <div class="eyebrow" id="fh-prog">${en ? 'BUILDING TIMELINE…' : 'PREPARANDO LÍNEA TEMPORAL…'}</div>
+      <h1 style="margin:0">${esc(title)}</h1>
+      ${loaderHtml(en ? 'Sorting movies by era…' : 'Ordenando películas por época…')}
+    </div>`;
+    document.getElementById('fh-l-back').onclick = goBack;
+    document.getElementById('fh-l-home').onclick = goHome;
+
+    let movies;
+    try {
+      movies = await API.getLibraryMoviesForInsights((done, total) => {
+        const el = document.getElementById('fh-prog');
+        if (el) el.textContent = `${en ? 'BUILDING TIMELINE…' : 'PREPARANDO LÍNEA TEMPORAL…'} ${done}${total > done ? ` / ${total}` : ''}`;
+      });
+    } catch (e) {
+      if (route.name === 'historytimeline') renderExplorerError(view, title, e?.message || String(e), () => renderFilmHistory(view));
+      return;
+    }
+    if (route.name !== 'historytimeline') return;
+
     const eras = [
       { yrs: '1895–1929', min: 1895, max: 1929, t: en ? 'Origins & Silent Era' : 'Orígenes y Cine Mudo', sub: en ? 'Pure visual grammar before sound' : 'La gramática pura de la imagen antes del sonoro' },
       { yrs: '1930–1949', min: 1930, max: 1949, t: en ? 'Golden Age & Classics' : 'Época Dorada y Clásico', sub: en ? 'Studio system, noir and poetic realism' : 'Grandes estudios, cine negro y realismo poético' },
@@ -1641,9 +1780,9 @@
         <button class="btn" id="fh-back">← ${esc(T().back)}</button>
         <button class="btn" id="fh-home">⌂ ${en ? 'Home' : 'Inicio'}</button>
       </div>
-      <div><div class="eyebrow">1895 → ${new Date().getFullYear()}</div><h1 style="margin:4px 0 0">${en ? 'History of cinema' : 'Historia del cine'}</h1></div>
+      <div><div class="eyebrow">1895 → ${new Date().getFullYear()} · ${movies.length} ${en ? 'FILMS' : 'PELÍCULAS'}</div><h1 style="margin:4px 0 0">${esc(title)}</h1></div>
     </div>
-    <div class="timeline-scroll">${eras.map(e => {
+    ${movies.length ? `<div class="timeline-scroll">${eras.map(e => {
       const list = movies.filter(m => (m.ProductionYear || 0) >= e.min && (m.ProductionYear || 0) <= e.max);
       const watched = list.filter(m => m.UserData?.Played).length;
       const top = [...list].sort((a, b) => (b.CommunityRating || 0) - (a.CommunityRating || 0)).slice(0, 6);
@@ -1659,7 +1798,7 @@
           return `<div class="era-poster" data-open-item="${esc(m.Id)}" data-type="Movie">${img ? `<img loading="lazy" src="${esc(img)}">` : ''}<div class="cap">${esc(m.Name)}</div></div>`;
         }).join('')}</div>
       </div>`;
-    }).join('')}</div>`;
+    }).join('')}</div>` : `<div class="page-pad"><div class="card-panel" style="color:var(--text-sec)">${en ? 'No movies found in your library.' : 'No se encontraron películas en tu biblioteca.'}</div></div>`}`;
     bindNav(view);
     document.getElementById('fh-back').onclick = goBack;
     document.getElementById('fh-home').onclick = goHome;
