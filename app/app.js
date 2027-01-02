@@ -8,6 +8,7 @@
     home: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 3 3 10.5V21h6v-6h6v6h6V10.5L12 3z"/></svg>',
     collections: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M4 6H2v14c0 1.1.9 2 2 2h14v-2H4V6zm16-4H8c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm-3 9h-4v4h-2v-4H7V9h4V5h2v4h4v2z"/></svg>',
     catalog: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M18 4l2 4h-3l-2-4h-2l2 4h-3l-2-4H8l2 4H7L5 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V4h-4z"/></svg>',
+    explore: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm2.19 12.19L6 18l3.81-8.19L18 6l-3.81 8.19zM12 10.9a1.1 1.1 0 1 0 0 2.2 1.1 1.1 0 0 0 0-2.2z"/></svg>',
     favorites: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>',
     search: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M15.5 14h-.79l-.28-.27A6.471 6.471 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zM9.5 14C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg>',
     history: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M13 3a9 9 0 0 0-9 9H1l3.89 3.89.07.14L9 12H6c0-3.87 3.13-7 7-7s7 3.13 7 7-3.13 7-7 7c-1.93 0-3.68-.79-4.94-2.06l-1.42 1.42A8.954 8.954 0 0 0 13 21a9 9 0 0 0 0-18zm-1 5v5l4.28 2.54.72-1.21-3.5-2.08V8H12z"/></svg>',
@@ -201,6 +202,7 @@
       ['home', t.navHome, ICONS.home],
       ['collections', t.navCollections, ICONS.collections],
       ['catalog', t.navCatalog, ICONS.catalog],
+      ['explore', API.state.lang === 'en' ? 'Explore' : 'Explorar', ICONS.explore],
       ['favorites', API.state.lang === 'en' ? 'Favorites' : 'Favoritos', ICONS.favorites],
       ['search', t.navSearch, ICONS.search],
       ['history', t.navHistory, ICONS.history]
@@ -299,6 +301,7 @@
       case 'collections': renderCollections(view); break;
       case 'collection': renderCollectionDetail(view, route.id); break;
       case 'catalog': renderCatalog(view); break;
+      case 'explore': renderExploreHub(view); break;
       case 'favorites': renderFavorites(view); break;
       case 'search': renderSearch(view); break;
       case 'detail': renderDetail(view, route.id); break;
@@ -564,15 +567,6 @@
           ${d.nextUp.length ? sectionHtml(t.nextUp, 'SERIES', d.nextUp.map(i => landCard(i)).join('')) : ''}
           ${d.collections.length ? sectionHtml(t.collections, API.state.lang==='en'?'SELECTION':'SELECCIÓN', d.collections.map(posterCard).join(''), `<button class="btn ghost" data-nav="collections">${esc(t.seeAll)}</button>`) : ''}
           ${d.latestMovies.length ? sectionHtml(t.latestMovies, t.latestMoviesEye, d.latestMovies.map(posterCard).join(''), `<button class="btn ghost" data-nav="catalog">${esc(t.exploreCatalog)}</button>`) : ''}
-          <section class="section">
-            <div class="section-head"><div><div class="eyebrow">${API.state.lang==='en'?'CINEPHILE EXPLORER':'EXPLORADOR CINÉFILO'}</div><h2>${API.state.lang==='en'?'Discover your library':'Descubre tu filmoteca'}</h2></div></div>
-            <div class="insights-hub">
-              <button class="insight-tile" data-nav="sixdegrees"><div class="eyebrow">01 · GRAFO</div><strong>${API.state.lang==='en'?'Six degrees of cinema':'Seis grados de cine'}</strong><span>${API.state.lang==='en'?'Find the shortest chain between any two films':'Encuentra la cadena más corta entre dos películas'}</span></button>
-              <button class="insight-tile" data-nav="atlas"><div class="eyebrow">02 · GEOGRAFÍA</div><strong>${API.state.lang==='en'?'Cinema Atlas & Passport':'Atlas y Pasaporte cinéfilo'}</strong><span>${API.state.lang==='en'?'Interactive world map of your library':'Mapa nocturno por país y países por visitar'}</span></button>
-              <button class="insight-tile" data-nav="dna"><div class="eyebrow">03 · PERFIL</div><strong>${API.state.lang==='en'?'Your Cinephile DNA':'Tu ADN cinéfilo'}</strong><span>${API.state.lang==='en'?'Habits, classic ratio and blind spots':'Hábitos, décadas y directores pendientes'}</span></button>
-              <button class="insight-tile" data-nav="historytimeline"><div class="eyebrow">04 · MUSEO</div><strong>${API.state.lang==='en'?'History of cinema':'Historia del cine'}</strong><span>${API.state.lang==='en'?'Horizontal timeline from 1895 to today':'Recorrido por corrientes de 1895 a hoy'}</span></button>
-            </div>
-          </section>
           ${d.colRows.map(([c, items]) => sectionHtml(c.Name, t.featuredColEye, items.map(posterCard).join(''), `<button class="btn ghost" data-open-item="${esc(c.Id)}" data-type="BoxSet">${esc(t.viewCol)}</button>`)).join('')}
           ${d.latestSeries.length ? sectionHtml(t.latestSeries, 'SERIES', d.latestSeries.map(posterCard).join('')) : ''}`;
 
@@ -1353,6 +1347,25 @@
     </div><div class="grid">${items.map(posterCard).join('')}</div>`;
     bindNav(view);
     document.getElementById('go-sum').onclick = () => go('summary');
+  }
+
+  function renderExploreHub(view) {
+    const en = API.state.lang === 'en';
+    view.innerHTML = `<div class="page-pad" style="display:flex;flex-direction:column;gap:20px">
+      <div>
+        <div class="eyebrow">${en ? 'CINEPHILE EXPLORER' : 'EXPLORADOR CINÉFILO'}</div>
+        <h1 style="margin:4px 0 6px">${en ? 'Explore your library' : 'Explorar tu filmoteca'}</h1>
+        <div style="color:var(--text-sec);max-width:620px">${en ? 'Powered by your local incremental index for instant browsing across your entire collection.' : 'Impulsado por tu índice local incremental para recorrer toda tu colección al instante.'}</div>
+      </div>
+      <div class="insights-hub" style="padding:0;grid-template-columns:repeat(auto-fit, minmax(260px, 1fr))">
+        <button class="insight-tile" style="padding:24px" data-nav="sixdegrees"><div class="eyebrow">01 · ${en ? 'GRAPH' : 'GRAFO'}</div><strong style="font-size:20px">${en ? 'Six degrees of cinema' : 'Seis grados de cine'}</strong><span>${en ? 'Find the shortest chain of directors and actors between any two films.' : 'Encuentra la cadena más corta de directores e intérpretes entre dos películas.'}</span></button>
+        <button class="insight-tile" style="padding:24px" data-nav="atlas"><div class="eyebrow">02 · ${en ? 'GEOGRAPHY' : 'GEOGRAFÍA'}</div><strong style="font-size:20px">${en ? 'Cinema Atlas & Passport' : 'Atlas y Pasaporte cinéfilo'}</strong><span>${en ? 'Nocturnal world map of your library, visited countries and pending ones.' : 'Mapa nocturno por país, países visitados y cinematografías pendientes.'}</span></button>
+        <button class="insight-tile" style="padding:24px" data-nav="dna"><div class="eyebrow">03 · ${en ? 'PROFILE' : 'PERFIL'}</div><strong style="font-size:20px">${en ? 'Your Cinephile DNA' : 'Tu ADN cinéfilo'}</strong><span>${en ? 'Watch habits, favorite decades, classic ratio and directors to discover.' : 'Hábitos, décadas favoritas, porcentaje clásico y deudas pendientes.'}</span></button>
+        <button class="insight-tile" style="padding:24px" data-nav="historytimeline"><div class="eyebrow">04 · ${en ? 'MUSEUM' : 'MUSEO'}</div><strong style="font-size:20px">${en ? 'History of cinema' : 'Historia del cine'}</strong><span>${en ? 'Horizontal timeline from 1895 to today with your progress by era.' : 'Recorrido cronológico de 1895 a hoy con tu progreso por épocas.'}</span></button>
+        <button class="insight-tile" style="padding:24px" data-nav="summary"><div class="eyebrow">05 · ${en ? 'REVIEW' : 'BALANCE'}</div><strong style="font-size:20px">${en ? 'Year in review' : 'Resumen del año'}</strong><span>${en ? 'Your movies, hours, average rating and top directors this year.' : 'Tus películas, horas vistas, nota media y directores destacados del año.'}</span></button>
+      </div>
+    </div>`;
+    bindNav(view);
   }
 
   function renderExplorerError(view, title, msg, onRetry) {

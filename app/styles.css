@@ -665,12 +665,14 @@ button, input, select { font-family: inherit; }
     flex-direction: row;
     justify-content: space-around;
     align-items: center;
-    padding: 4px 8px;
+    padding: 4px 6px;
+    overflow-x: auto;
+    scrollbar-width: none;
     border-right: none;
     border-top: 1px solid var(--border);
   }
   .sidebar .brand, .sidebar .nav-spacer { display: none; }
-  .nav-btn { flex-direction: column; gap: 2px; padding: 6px 8px; font-size: 10px; }
+  .nav-btn { flex-direction: column; gap: 2px; padding: 6px 5px; font-size: 9px; white-space: nowrap; flex-shrink: 0; }
   .nav-label { opacity: 1 !important; }
   .main { margin-left: 0; padding-bottom: 84px; }
   .login-wrap { flex-direction: column; padding: 24px; gap: 28px; }
