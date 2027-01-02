@@ -1,8 +1,13 @@
 (function () {
   const STORE_KEY = 'cinefin_web_state_v1';
   const DEFAULT_FIELDS = 'Overview,Genres,ProductionLocations,CommunityRating,CriticRating,OfficialRating,DateCreated,PremiereDate,PrimaryImageAspectRatio,People,OriginalTitle,MediaSources';
-  const INSIGHTS_FIELDS = 'Genres,ProductionLocations,CommunityRating,PremiereDate,PrimaryImageAspectRatio,People';
-  const INSIGHTS_FIELDS_LITE = 'Genres,ProductionLocations,CommunityRating,PremiereDate,PrimaryImageAspectRatio';
+  const INSIGHTS_FIELDS = 'Genres,ProductionLocations,CommunityRating,PremiereDate,PrimaryImageAspectRatio,People,DateCreated';
+  const INSIGHTS_FIELDS_LITE = 'Genres,ProductionLocations,CommunityRating,PremiereDate,PrimaryImageAspectRatio,DateCreated';
+  const INSIGHTS_DB_NAME = 'cinefin_insights_db';
+  const INSIGHTS_STORE = 'indexes';
+  const INSIGHTS_SCHEMA_VER = 1;
+  const INSIGHTS_FULL_REFRESH_MS = 14 * 24 * 60 * 60 * 1000;
+  const INSIGHTS_DELTA_COOLDOWN_MS = 10 * 60 * 1000;
   const DETAIL_FIELDS = DEFAULT_FIELDS + ',Taglines,Studios,Tags,MediaStreams,RecursiveItemCount,ChildCount,ProviderIds,RemoteTrailers,Chapters,Trickplay';
 
   const COUNTRY_ES = {
@@ -151,7 +156,97 @@
   let insightsCache = null;
   let insightsKey = '';
   let insightsPromise = null;
+  let insightsSyncPromise = null;
   let insightsPeopleMissing = false;
+  let insightsMeta = { lastSyncAt: 0, lastFullSyncAt: 0, source: 'none' };
+
+  function compactInsightsItem(m) {
+    if (!m || !m.Id) return null;
+    const out = {
+      Id: m.Id,
+      Name: m.Name || '',
+      Type: 'Movie',
+      ProductionYear: m.ProductionYear || null,
+      RunTimeTicks: m.RunTimeTicks || 0,
+      CommunityRating: m.CommunityRating || null,
+      PremiereDate: m.PremiereDate || null,
+      DateCreated: m.DateCreated || null,
+      Genres: Array.isArray(m.Genres) ? m.Genres.slice(0, 6) : [],
+      ProductionLocations: Array.isArray(m.ProductionLocations) ? m.ProductionLocations.slice(0, 6) : [],
+      ImageTags: m.ImageTags?.Primary ? { Primary: m.ImageTags.Primary } : {},
+      UserData: { Played: Boolean(m.UserData?.Played) },
+      People: Array.isArray(m.People)
+        ? m.People.slice(0, 14).filter(p => p && p.Id && p.Name).map(p => ({
+            Id: p.Id,
+            Name: p.Name,
+            Type: p.Type || '',
+            PrimaryImageTag: p.PrimaryImageTag || null
+          }))
+        : []
+    };
+    return out;
+  }
+
+  function openInsightsDb() {
+    return new Promise((resolve, reject) => {
+      if (typeof indexedDB === 'undefined') { resolve(null); return; }
+      try {
+        const reqDb = indexedDB.open(INSIGHTS_DB_NAME, 1);
+        reqDb.onupgradeneeded = () => {
+          const db = reqDb.result;
+          if (!db.objectStoreNames.contains(INSIGHTS_STORE)) {
+            db.createObjectStore(INSIGHTS_STORE, { keyPath: 'key' });
+          }
+        };
+        reqDb.onsuccess = () => resolve(reqDb.result);
+        reqDb.onerror = () => resolve(null);
+      } catch {
+        resolve(null);
+      }
+    });
+  }
+
+  async function readInsightsRecord(key) {
+    const db = await openInsightsDb();
+    if (!db) return null;
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(INSIGHTS_STORE, 'readonly');
+        const g = tx.objectStore(INSIGHTS_STORE).get(key);
+        g.onsuccess = () => {
+          const val = g.result;
+          resolve(val && val.version === INSIGHTS_SCHEMA_VER && Array.isArray(val.items) ? val : null);
+        };
+        g.onerror = () => resolve(null);
+      } catch { resolve(null); }
+    });
+  }
+
+  async function writeInsightsRecord(rec) {
+    const db = await openInsightsDb();
+    if (!db) return;
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(INSIGHTS_STORE, 'readwrite');
+        tx.objectStore(INSIGHTS_STORE).put(rec);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      } catch { resolve(); }
+    });
+  }
+
+  async function deleteInsightsRecord(key) {
+    const db = await openInsightsDb();
+    if (!db) return;
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(INSIGHTS_STORE, 'readwrite');
+        tx.objectStore(INSIGHTS_STORE).delete(key);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      } catch { resolve(); }
+    });
+  }
 
   window.CinefinAPI = {
     get state() { return state; },
@@ -215,12 +310,14 @@
       const p = { serverUrl, accessToken, userId, username, serverName };
       state.profiles = state.profiles.filter(x => !(x.userId === userId && x.serverUrl === serverUrl)).concat([p]);
       Object.assign(state, p);
+      this.clearInsightsCache(false);
       save();
     },
-    switchProfile(p) { Object.assign(state, p); save(); },
+    switchProfile(p) { Object.assign(state, p); this.clearInsightsCache(false); save(); },
     logout(removeFromSaved = false) {
       if (removeFromSaved) state.profiles = state.profiles.filter(x => !(x.userId === state.userId && x.serverUrl === state.serverUrl));
       state.accessToken = ''; state.userId = ''; state.username = '';
+      this.clearInsightsCache(false);
       save();
     },
     initQuickConnect: (url) => req('/QuickConnect/Initiate', { method: 'POST' }, url),
@@ -458,91 +555,272 @@
     reportProgress: (itemId, plan, ticks, paused) => req('/Sessions/Playing/Progress', { method: 'POST', body: JSON.stringify({ ItemId: itemId, MediaSourceId: plan.source.Id, PlaySessionId: plan.playSessionId, PositionTicks: ticks, IsPaused: paused }) }).catch(() => {}),
     reportStopped: (itemId, plan, ticks) => req('/Sessions/Playing/Stopped', { method: 'POST', body: JSON.stringify({ ItemId: itemId, MediaSourceId: plan.source.Id, PlaySessionId: plan.playSessionId, PositionTicks: ticks }) }).catch(() => {}),
 
-    // Cached full movie library for cinephile insights (Six Degrees, Atlas, DNA, Film History, Pause "Seen In")
-    clearInsightsCache() {
+    // Cached & persisted incremental movie index for cinephile insights (Six Degrees, Atlas, DNA, Film History, Pause "Seen In")
+    clearInsightsCache(wipeDisk = true) {
+      const k = insightsKey || `${state.serverUrl}|${state.userId}`;
       insightsCache = null;
       insightsKey = '';
       insightsPromise = null;
+      insightsSyncPromise = null;
       insightsPeopleMissing = false;
+      insightsMeta = { lastSyncAt: 0, lastFullSyncAt: 0, source: 'none' };
+      if (wipeDisk && k) deleteInsightsRecord(k).catch(() => {});
     },
     insightsPeopleMissing: () => insightsPeopleMissing,
-    async getLibraryMoviesForInsights(onProgress = null) {
-      const key = `${state.serverUrl}|${state.userId}`;
-      if (insightsCache && insightsKey === key) {
-        if (onProgress) onProgress(insightsCache.length, insightsCache.length);
-        return insightsCache;
+    insightsMeta: () => Object.assign({}, insightsMeta),
+    async _fetchInsightsFull(onProgress = null) {
+      const all = [];
+      const maxTotal = 2500;
+      let pageSize = 150;
+      let startIndex = 0;
+      let totalCount = null;
+      let useLiteFields = false;
+      let peopleMissing = false;
+
+      const fetchPage = (start, lim, lite) => req(`/Users/${state.userId}/Items?` + qs({
+        IncludeItemTypes: 'Movie',
+        Recursive: true,
+        SortBy: 'ProductionYear,SortName',
+        SortOrder: 'Ascending',
+        StartIndex: start,
+        Limit: lim,
+        Fields: lite ? INSIGHTS_FIELDS_LITE : INSIGHTS_FIELDS,
+        EnableImageTypes: 'Primary',
+        EnableUserData: true
+      }), { timeoutMs: 45000 });
+
+      while (startIndex < maxTotal) {
+        let res;
+        try {
+          res = await fetchPage(startIndex, pageSize, useLiteFields);
+        } catch (err) {
+          if (pageSize > 50) {
+            pageSize = 50;
+            try {
+              res = await fetchPage(startIndex, pageSize, useLiteFields);
+            } catch (err2) {
+              if (!useLiteFields) {
+                useLiteFields = true;
+                peopleMissing = true;
+                res = await fetchPage(startIndex, pageSize, true);
+              } else {
+                throw err2;
+              }
+            }
+          } else if (!useLiteFields) {
+            useLiteFields = true;
+            peopleMissing = true;
+            res = await fetchPage(startIndex, pageSize, true);
+          } else {
+            throw err;
+          }
+        }
+        const pageItems = res?.Items || [];
+        if (typeof res?.TotalRecordCount === 'number') totalCount = res.TotalRecordCount;
+        if (!pageItems.length) break;
+        for (const it of pageItems) {
+          const c = compactInsightsItem(it);
+          if (c) all.push(c);
+        }
+        startIndex += pageItems.length;
+        if (onProgress) onProgress(all.length, totalCount != null ? Math.min(totalCount, maxTotal) : all.length);
+        if (totalCount != null && startIndex >= totalCount) break;
       }
-      if (insightsPromise && insightsKey === key) return insightsPromise;
 
-      insightsKey = key;
-      const runFetch = async () => {
-        const all = [];
-        const maxTotal = 2500;
-        let pageSize = 150;
-        let startIndex = 0;
-        let totalCount = null;
-        let useLiteFields = false;
-        let peopleMissing = false;
+      const deduped = [...new Map(all.map(m => [m.Id, m])).values()];
+      return { items: deduped, peopleMissing };
+    },
+    async _syncInsightsDelta(existingItems, prevFullSyncAt, prevPeopleMissing) {
+      const key = `${state.serverUrl}|${state.userId}`;
+      const map = new Map(existingItems.map(m => [m.Id, m]));
+      let peopleMissing = Boolean(prevPeopleMissing);
+      let changed = false;
 
-        const fetchPage = (start, lim, lite) => req(`/Users/${state.userId}/Items?` + qs({
+      // 1) Fetch newest movies (stop once a page contains only already-known IDs)
+      const knownBefore = new Set(map.keys());
+      let start = 0;
+      const newPageSize = 100;
+      while (start < 500) {
+        const res = await req(`/Users/${state.userId}/Items?` + qs({
           IncludeItemTypes: 'Movie',
           Recursive: true,
-          SortBy: 'ProductionYear,SortName',
-          SortOrder: 'Ascending',
+          SortBy: 'DateCreated,SortName',
+          SortOrder: 'Descending',
           StartIndex: start,
-          Limit: lim,
-          Fields: lite ? INSIGHTS_FIELDS_LITE : INSIGHTS_FIELDS,
+          Limit: newPageSize,
+          Fields: peopleMissing ? INSIGHTS_FIELDS_LITE : INSIGHTS_FIELDS,
           EnableImageTypes: 'Primary',
           EnableUserData: true
-        }), { timeoutMs: 45000 });
-
-        while (startIndex < maxTotal) {
-          let res;
-          try {
-            res = await fetchPage(startIndex, pageSize, useLiteFields);
-          } catch (err) {
-            if (pageSize > 50) {
-              pageSize = 50;
-              try {
-                res = await fetchPage(startIndex, pageSize, useLiteFields);
-              } catch (err2) {
-                if (!useLiteFields) {
-                  useLiteFields = true;
-                  peopleMissing = true;
-                  res = await fetchPage(startIndex, pageSize, true);
-                } else {
-                  throw err2;
-                }
-              }
-            } else if (!useLiteFields) {
-              useLiteFields = true;
-              peopleMissing = true;
-              res = await fetchPage(startIndex, pageSize, true);
-            } else {
-              throw err;
-            }
+        }), { timeoutMs: 35000 }).catch(() => null);
+        const page = res?.Items || [];
+        if (!page.length) break;
+        let unseenInPage = 0;
+        for (const it of page) {
+          if (!knownBefore.has(it.Id)) {
+            const c = compactInsightsItem(it);
+            if (c) { map.set(c.Id, c); unseenInPage++; changed = true; }
           }
-          const pageItems = res?.Items || [];
-          if (typeof res?.TotalRecordCount === 'number') totalCount = res.TotalRecordCount;
-          if (!pageItems.length) break;
-          all.push(...pageItems);
-          startIndex += pageItems.length;
-          if (onProgress) onProgress(all.length, totalCount != null ? Math.min(totalCount, maxTotal) : all.length);
-          if (totalCount != null && startIndex >= totalCount) break;
         }
+        if (unseenInPage === 0) break;
+        start += page.length;
+        if (res?.TotalRecordCount != null && start >= res.TotalRecordCount) break;
+      }
 
-        const deduped = [...new Map(all.map(m => [m.Id, m])).values()];
-        insightsPeopleMissing = peopleMissing;
-        insightsCache = deduped;
-        insightsKey = key;
-        return deduped;
+      // 2) Lightweight reconciliation of deletions & Played state across full library (no People/Genres/Locations)
+      const liveIds = new Set();
+      const playedIds = new Set();
+      let reconOk = true;
+      let rStart = 0;
+      const rPage = 500;
+      while (rStart < 5000) {
+        let res;
+        try {
+          res = await req(`/Users/${state.userId}/Items?` + qs({
+            IncludeItemTypes: 'Movie',
+            Recursive: true,
+            StartIndex: rStart,
+            Limit: rPage,
+            Fields: 'PrimaryImageAspectRatio',
+            EnableImages: false,
+            EnableUserData: true
+          }), { timeoutMs: 35000 });
+        } catch {
+          reconOk = false;
+          break;
+        }
+        const page = res?.Items || [];
+        if (!page.length) break;
+        for (const it of page) {
+          liveIds.add(it.Id);
+          if (it.UserData?.Played) playedIds.add(it.Id);
+        }
+        rStart += page.length;
+        if (res?.TotalRecordCount != null && rStart >= res.TotalRecordCount) break;
+      }
+
+      if (reconOk && liveIds.size > 0) {
+        // Remove deleted movies
+        for (const id of [...map.keys()]) {
+          if (!liveIds.has(id)) { map.delete(id); changed = true; }
+        }
+        // Reconcile Played flag
+        for (const [id, m] of map.entries()) {
+          const isPlayed = playedIds.has(id);
+          if (Boolean(m.UserData?.Played) !== isPlayed) {
+            map.set(id, Object.assign({}, m, { UserData: { Played: isPlayed } }));
+            changed = true;
+          }
+        }
+        // Fetch any live ID still missing locally (chunks of 50)
+        const missing = [...liveIds].filter(id => !map.has(id)).slice(0, 250);
+        for (let i = 0; i < missing.length; i += 50) {
+          const chunk = missing.slice(i, i + 50);
+          const res = await req(`/Users/${state.userId}/Items?` + qs({
+            IncludeItemTypes: 'Movie',
+            Recursive: true,
+            Ids: chunk.join(','),
+            Fields: peopleMissing ? INSIGHTS_FIELDS_LITE : INSIGHTS_FIELDS,
+            EnableImageTypes: 'Primary',
+            EnableUserData: true
+          }), { timeoutMs: 35000 }).catch(() => null);
+          for (const it of (res?.Items || [])) {
+            const c = compactInsightsItem(it);
+            if (c) { map.set(c.Id, c); changed = true; }
+          }
+        }
+      }
+
+      const now = Date.now();
+      const updated = [...map.values()].sort((a, b) => (a.ProductionYear || 0) - (b.ProductionYear || 0) || (a.Name || '').localeCompare(b.Name || '', 'es'));
+      const rec = {
+        key,
+        version: INSIGHTS_SCHEMA_VER,
+        lastSyncAt: now,
+        lastFullSyncAt: prevFullSyncAt || now,
+        peopleMissing,
+        items: updated
       };
+      await writeInsightsRecord(rec);
+      insightsCache = updated;
+      insightsKey = key;
+      insightsPeopleMissing = peopleMissing;
+      insightsMeta = { lastSyncAt: now, lastFullSyncAt: rec.lastFullSyncAt, source: changed ? 'delta-updated' : 'delta-fresh' };
+      return { items: updated, changed };
+    },
+    async getLibraryMoviesForInsights(onProgress = null, opts = {}) {
+      const { forceFull = false, onUpdated = null } = opts || {};
+      const key = `${state.serverUrl}|${state.userId}`;
+      if (!forceFull && insightsCache && insightsKey === key) {
+        if (onProgress) onProgress(insightsCache.length, insightsCache.length);
+        this._maybeBackgroundSync(key, onUpdated);
+        return insightsCache;
+      }
+      if (!forceFull) {
+        const disk = await readInsightsRecord(key);
+        if (disk && disk.items.length > 0) {
+          insightsCache = disk.items;
+          insightsKey = key;
+          insightsPeopleMissing = Boolean(disk.peopleMissing);
+          insightsMeta = { lastSyncAt: disk.lastSyncAt || 0, lastFullSyncAt: disk.lastFullSyncAt || 0, source: 'disk' };
+          if (onProgress) onProgress(disk.items.length, disk.items.length);
+          this._maybeBackgroundSync(key, onUpdated);
+          return disk.items;
+        }
+      }
+      if (insightsPromise && insightsKey === key && !forceFull) return insightsPromise;
 
-      const p = runFetch().finally(() => {
+      insightsKey = key;
+      const p = (async () => {
+        const { items, peopleMissing } = await this._fetchInsightsFull(onProgress);
+        const now = Date.now();
+        await writeInsightsRecord({
+          key,
+          version: INSIGHTS_SCHEMA_VER,
+          lastSyncAt: now,
+          lastFullSyncAt: now,
+          peopleMissing,
+          items
+        });
+        insightsPeopleMissing = peopleMissing;
+        insightsCache = items;
+        insightsKey = key;
+        insightsMeta = { lastSyncAt: now, lastFullSyncAt: now, source: 'network-full' };
+        return items;
+      })().finally(() => {
         if (insightsPromise === p) insightsPromise = null;
       });
       insightsPromise = p;
       return p;
+    },
+    _maybeBackgroundSync(key, onUpdated) {
+      if (insightsSyncPromise || !insightsCache || insightsKey !== key) return;
+      const now = Date.now();
+      const staleDelta = now - (insightsMeta.lastSyncAt || 0) > INSIGHTS_DELTA_COOLDOWN_MS;
+      const staleFull = now - (insightsMeta.lastFullSyncAt || 0) > INSIGHTS_FULL_REFRESH_MS;
+      const retryPeople = insightsPeopleMissing && (now - (insightsMeta.lastSyncAt || 0) > 24 * 60 * 60 * 1000);
+      if (!staleDelta && !staleFull && !retryPeople) return;
+
+      const sp = (async () => {
+        try {
+          if (staleFull || retryPeople) {
+            const { items, peopleMissing } = await this._fetchInsightsFull(null);
+            const ts = Date.now();
+            await writeInsightsRecord({ key, version: INSIGHTS_SCHEMA_VER, lastSyncAt: ts, lastFullSyncAt: ts, peopleMissing, items });
+            if (insightsKey === key) {
+              insightsCache = items;
+              insightsPeopleMissing = peopleMissing;
+              insightsMeta = { lastSyncAt: ts, lastFullSyncAt: ts, source: 'bg-full' };
+              if (onUpdated) onUpdated(items);
+            }
+          } else {
+            const res = await this._syncInsightsDelta(insightsCache, insightsMeta.lastFullSyncAt, insightsPeopleMissing);
+            if (res.changed && onUpdated && insightsKey === key) onUpdated(res.items);
+          }
+        } catch {}
+      })().finally(() => {
+        if (insightsSyncPromise === sp) insightsSyncPromise = null;
+      });
+      insightsSyncPromise = sp;
     },
 
     // Local Home cache for instant startup

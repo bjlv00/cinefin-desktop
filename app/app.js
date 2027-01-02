@@ -1376,8 +1376,20 @@
     };
   }
 
+  function renderExplorerNav(prefix, onReindex = null) {
+    const en = API.state.lang === 'en';
+    const meta = API.insightsMeta?.() || {};
+    const stamp = meta.lastSyncAt ? new Date(meta.lastSyncAt).toLocaleDateString(en ? 'en-US' : 'es-ES', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
+    return `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+      <button class="btn" id="${prefix}-back">← ${esc(T().back)}</button>
+      <button class="btn" id="${prefix}-home">⌂ ${en ? 'Home' : 'Inicio'}</button>
+      ${onReindex ? `<button class="btn" id="${prefix}-reindex" title="${en ? 'Rebuild local movie index' : 'Reindexar filmoteca local'}">↻ ${en ? 'Reindex' : 'Reindexar'}</button>` : ''}
+      ${stamp ? `<span style="font-size:11px;color:var(--text-muted);margin-left:auto">${en ? 'Local index' : 'Índice local'}: ${esc(stamp)}</span>` : ''}
+    </div>`;
+  }
+
   // ---- #1 Six Degrees of Cinema (BFS over local library movie-person graph) ----
-  async function renderSixDegrees(view) {
+  async function renderSixDegrees(view, forceFull = false) {
     const en = API.state.lang === 'en';
     const title = en ? 'Six degrees of cinema' : 'Seis grados de cine';
     view.innerHTML = `<div class="page-pad" style="display:flex;flex-direction:column;gap:14px">
@@ -1394,9 +1406,9 @@
       movies = await API.getLibraryMoviesForInsights((done, total) => {
         const el = document.getElementById('sd-prog');
         if (el) el.textContent = `${en ? 'INDEXING LIBRARY…' : 'INDEXANDO FILMOTECA…'} ${done}${total > done ? ` / ${total}` : ''}`;
-      });
+      }, { forceFull, onUpdated: () => { if (route.name === 'sixdegrees') toast(en ? 'Library index updated' : 'Índice local actualizado'); } });
     } catch (e) {
-      if (route.name === 'sixdegrees') renderExplorerError(view, title, e?.message || String(e), () => renderSixDegrees(view));
+      if (route.name === 'sixdegrees') renderExplorerError(view, title, e?.message || String(e), () => renderSixDegrees(view, true));
       return;
     }
     if (route.name !== 'sixdegrees') return;
@@ -1511,10 +1523,7 @@
         : `<div class="card-panel" style="color:var(--text-sec)">${en ? 'No direct connection found between these two titles inside your library.' : 'No se encontró conexión directa entre estos dos títulos dentro de tu biblioteca.'}</div>`;
 
       view.innerHTML = `<div class="page-pad" style="display:flex;flex-direction:column;gap:18px">
-        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
-          <button class="btn" id="sd-back">← ${esc(T().back)}</button>
-          <button class="btn" id="sd-home">⌂ ${en ? 'Home' : 'Inicio'}</button>
-        </div>
+        ${renderExplorerNav('sd', true)}
         <div><div class="eyebrow">${en ? 'LOCAL FILM GRAPH' : 'GRAFO DE TU FILMOTECA'} · ${connectedMovies.length} ${en ? 'FILMS' : 'PELÍCULAS'}</div><h1 style="margin:4px 0 0">${esc(title)}</h1></div>
         <div class="card-panel" style="display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end">
           <div class="field" style="flex:1;min-width:220px"><label>${en ? 'Origin film (A)' : 'Película A'}</label><select id="sd-a" class="input">${optionsHtml(selA)}</select></div>
@@ -1526,6 +1535,7 @@
       bindNav(view);
       document.getElementById('sd-back').onclick = goBack;
       document.getElementById('sd-home').onclick = goHome;
+      document.getElementById('sd-reindex').onclick = () => renderSixDegrees(view, true);
       document.getElementById('sd-a').onchange = (e) => { selA = e.target.value; paint(); };
       document.getElementById('sd-b').onchange = (e) => { selB = e.target.value; paint(); };
       document.getElementById('sd-rand').onclick = () => { pickRandomPair(); paint(); };
@@ -1548,7 +1558,7 @@
     'Japón': [36.2, 138.2], 'Corea del Sur': [36, 128], 'Tailandia': [15, 101], 'Vietnam': [16, 106],
     'Australia': [-25, 134], 'Nueva Zelanda': [-41, 174]
   };
-  async function renderAtlas(view) {
+  async function renderAtlas(view, forceFull = false) {
     const en = API.state.lang === 'en';
     const title = en ? 'Cinema Atlas' : 'Atlas cinéfilo';
     view.innerHTML = `<div class="page-pad" style="display:flex;flex-direction:column;gap:14px">
@@ -1565,9 +1575,9 @@
       movies = await API.getLibraryMoviesForInsights((done, total) => {
         const el = document.getElementById('at-prog');
         if (el) el.textContent = `${en ? 'LOADING ATLAS…' : 'CARGANDO ATLAS…'} ${done}${total > done ? ` / ${total}` : ''}`;
-      });
+      }, { forceFull, onUpdated: () => { if (route.name === 'atlas') renderAtlas(view); } });
     } catch (e) {
-      if (route.name === 'atlas') renderExplorerError(view, title, e?.message || String(e), () => renderAtlas(view));
+      if (route.name === 'atlas') renderExplorerError(view, title, e?.message || String(e), () => renderAtlas(view, true));
       return;
     }
     if (route.name !== 'atlas') return;
@@ -1613,10 +1623,7 @@
       }).join('');
 
       view.innerHTML = `<div class="page-pad" style="display:flex;flex-direction:column;gap:16px">
-        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
-          <button class="btn" id="at-back">← ${esc(T().back)}</button>
-          <button class="btn" id="at-home">⌂ ${en ? 'Home' : 'Inicio'}</button>
-        </div>
+        ${renderExplorerNav('at', true)}
         <div style="display:flex;justify-content:space-between;align-items:flex-end;flex-wrap:wrap;gap:12px">
           <div><div class="eyebrow">${en ? 'CINEPHILE PASSPORT' : 'PASAPORTE CINÉFILO'}</div><h1 style="margin:4px 0 0">${en ? 'Cinema Atlas' : 'Atlas cinéfilo'}</h1></div>
           <div class="rating-pill fa" style="font-size:14px;padding:8px 14px">✦ ${visited} / ${countries.length} ${en ? 'countries visited' : 'países visitados'} (${countries.length - visited} ${en ? 'pending' : 'pendientes'})</div>
@@ -1644,6 +1651,7 @@
       bindNav(view);
       document.getElementById('at-back').onclick = goBack;
       document.getElementById('at-home').onclick = goHome;
+      document.getElementById('at-reindex').onclick = () => renderAtlas(view, true);
       view.querySelectorAll('[data-atf]').forEach(b => b.onclick = () => { filterMode = b.dataset.atf; paint(); });
       view.querySelectorAll('[data-country]').forEach(el => el.onclick = () => { selectedCountry = el.dataset.country; paint(); });
     };
@@ -1651,7 +1659,7 @@
   }
 
   // ---- #3 Your Cinephile DNA & Blind Spots ("Deudas pendientes") ----
-  async function renderDna(view) {
+  async function renderDna(view, forceFull = false) {
     const en = API.state.lang === 'en';
     const title = en ? 'Your Cinephile DNA' : 'Tu ADN cinéfilo';
     view.innerHTML = `<div class="page-pad" style="display:flex;flex-direction:column;gap:14px">
@@ -1668,9 +1676,9 @@
       movies = await API.getLibraryMoviesForInsights((done, total) => {
         const el = document.getElementById('dna-prog');
         if (el) el.textContent = `${en ? 'ANALYZING HISTORY…' : 'ANALIZANDO TU HISTORIAL…'} ${done}${total > done ? ` / ${total}` : ''}`;
-      });
+      }, { forceFull, onUpdated: () => { if (route.name === 'dna') renderDna(view); } });
     } catch (e) {
-      if (route.name === 'dna') renderExplorerError(view, title, e?.message || String(e), () => renderDna(view));
+      if (route.name === 'dna') renderExplorerError(view, title, e?.message || String(e), () => renderDna(view, true));
       return;
     }
     if (route.name !== 'dna') return;
@@ -1713,11 +1721,8 @@
     const blindSpots = [...dirLibrary.values()].filter(d => d.total >= 4 && d.watched === 0).sort((a, b) => b.total - a.total).slice(0, 14);
 
     view.innerHTML = `<div class="page-pad" style="display:flex;flex-direction:column;gap:18px">
-      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
-        <button class="btn" id="dna-back">← ${esc(T().back)}</button>
-        <button class="btn" id="dna-home">⌂ ${en ? 'Home' : 'Inicio'}</button>
-        <button class="btn" data-nav="summary">${en ? 'Year summary' : 'Resumen del año'}</button>
-      </div>
+      ${renderExplorerNav('dna', true)}
+      <div><button class="btn" data-nav="summary">${en ? 'Year summary' : 'Resumen del año'}</button></div>
       <div><div class="eyebrow">${played.length} / ${movies.length} ${en ? 'FILMS WATCHED' : 'PELÍCULAS VISTAS'}</div><h1 style="margin:4px 0 0">${en ? 'Your Cinephile DNA' : 'Tu ADN cinéfilo'}</h1></div>
       <div class="dna-grid">
         <div class="dna-stat"><div class="eyebrow">${en ? 'HOURS WATCHED' : 'HORAS VISTAS'}</div><div class="val">${totalHours}h</div><div style="font-size:12px;color:var(--text-sec)">${en ? 'Avg runtime' : 'Duración media'}: ${avgMins} min</div></div>
@@ -1739,10 +1744,11 @@
     bindNav(view);
     document.getElementById('dna-back').onclick = goBack;
     document.getElementById('dna-home').onclick = goHome;
+    document.getElementById('dna-reindex').onclick = () => renderDna(view, true);
   }
 
   // ---- #5 History of Cinema Timeline (1895 -> today) ----
-  async function renderFilmHistory(view) {
+  async function renderFilmHistory(view, forceFull = false) {
     const en = API.state.lang === 'en';
     const title = en ? 'History of cinema' : 'Historia del cine';
     view.innerHTML = `<div class="page-pad" style="display:flex;flex-direction:column;gap:14px">
@@ -1759,9 +1765,9 @@
       movies = await API.getLibraryMoviesForInsights((done, total) => {
         const el = document.getElementById('fh-prog');
         if (el) el.textContent = `${en ? 'BUILDING TIMELINE…' : 'PREPARANDO LÍNEA TEMPORAL…'} ${done}${total > done ? ` / ${total}` : ''}`;
-      });
+      }, { forceFull, onUpdated: () => { if (route.name === 'historytimeline') renderFilmHistory(view); } });
     } catch (e) {
-      if (route.name === 'historytimeline') renderExplorerError(view, title, e?.message || String(e), () => renderFilmHistory(view));
+      if (route.name === 'historytimeline') renderExplorerError(view, title, e?.message || String(e), () => renderFilmHistory(view, true));
       return;
     }
     if (route.name !== 'historytimeline') return;
@@ -1776,10 +1782,7 @@
       { yrs: '2000–2099', min: 2000, max: 2099, t: en ? '21st Century' : 'Siglo XXI y Contemporáneo', sub: en ? 'Digital cinema and new voices' : 'Era digital, festivales y nuevas miradas' }
     ];
     view.innerHTML = `<div class="page-pad" style="display:flex;flex-direction:column;gap:12px">
-      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
-        <button class="btn" id="fh-back">← ${esc(T().back)}</button>
-        <button class="btn" id="fh-home">⌂ ${en ? 'Home' : 'Inicio'}</button>
-      </div>
+      ${renderExplorerNav('fh', true)}
       <div><div class="eyebrow">1895 → ${new Date().getFullYear()} · ${movies.length} ${en ? 'FILMS' : 'PELÍCULAS'}</div><h1 style="margin:4px 0 0">${esc(title)}</h1></div>
     </div>
     ${movies.length ? `<div class="timeline-scroll">${eras.map(e => {
@@ -1802,6 +1805,7 @@
     bindNav(view);
     document.getElementById('fh-back').onclick = goBack;
     document.getElementById('fh-home').onclick = goHome;
+    document.getElementById('fh-reindex').onclick = () => renderFilmHistory(view, true);
   }
 
   async function renderSummary(view) {
