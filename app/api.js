@@ -5,7 +5,7 @@
   const INSIGHTS_FIELDS_LITE = 'Genres,ProductionLocations,CommunityRating,PremiereDate,PrimaryImageAspectRatio,DateCreated';
   const INSIGHTS_DB_NAME = 'cinefin_insights_db';
   const INSIGHTS_STORE = 'indexes';
-  const INSIGHTS_SCHEMA_VER = 2;
+  const INSIGHTS_SCHEMA_VER = 3;
   const INSIGHTS_FULL_REFRESH_MS = 14 * 24 * 60 * 60 * 1000;
   const INSIGHTS_DELTA_COOLDOWN_MS = 10 * 60 * 1000;
   const DETAIL_FIELDS = DEFAULT_FIELDS + ',Taglines,Studios,Tags,MediaStreams,RecursiveItemCount,ChildCount,ProviderIds,RemoteTrailers,Chapters,Trickplay';
@@ -174,7 +174,10 @@
       Genres: Array.isArray(m.Genres) ? m.Genres.slice(0, 6) : [],
       ProductionLocations: Array.isArray(m.ProductionLocations) ? m.ProductionLocations.slice(0, 6) : [],
       ImageTags: m.ImageTags?.Primary ? { Primary: m.ImageTags.Primary } : {},
-      UserData: { Played: Boolean(m.UserData?.Played) },
+      UserData: {
+        Played: Boolean(m.UserData?.Played),
+        LastPlayedDate: m.UserData?.LastPlayedDate || null
+      },
       People: Array.isArray(m.People)
         ? m.People.slice(0, 14).filter(p => p && p.Id && p.Name).map(p => ({
             Id: p.Id,
@@ -667,7 +670,7 @@
 
       // 2) Lightweight reconciliation of deletions & Played state across full library (no People/Genres/Locations)
       const liveIds = new Set();
-      const playedIds = new Set();
+      const playedDates = new Map();
       let reconOk = true;
       let rStart = 0;
       const rPage = 500;
@@ -691,7 +694,7 @@
         if (!page.length) break;
         for (const it of page) {
           liveIds.add(it.Id);
-          if (it.UserData?.Played) playedIds.add(it.Id);
+          if (it.UserData?.Played) playedDates.set(it.Id, it.UserData.LastPlayedDate || null);
         }
         rStart += page.length;
         if (res?.TotalRecordCount != null && rStart >= res.TotalRecordCount) break;
@@ -702,11 +705,12 @@
         for (const id of [...map.keys()]) {
           if (!liveIds.has(id)) { map.delete(id); changed = true; }
         }
-        // Reconcile Played flag
+        // Reconcile Played flag + LastPlayedDate
         for (const [id, m] of map.entries()) {
-          const isPlayed = playedIds.has(id);
-          if (Boolean(m.UserData?.Played) !== isPlayed) {
-            map.set(id, Object.assign({}, m, { UserData: { Played: isPlayed } }));
+          const isPlayed = playedDates.has(id);
+          const lpd = isPlayed ? playedDates.get(id) : null;
+          if (Boolean(m.UserData?.Played) !== isPlayed || (m.UserData?.LastPlayedDate || null) !== lpd) {
+            map.set(id, Object.assign({}, m, { UserData: { Played: isPlayed, LastPlayedDate: lpd } }));
             changed = true;
           }
         }

@@ -1,5 +1,5 @@
-const CACHE = 'cinefin-web-v26';
-const SHELL = ['./', './index.html', './styles.css', './i18n.js', './api.js', './app.js', './manifest.json', './icon.svg'];
+const CACHE = 'cinefin-web-v27';
+const SHELL = ['./', './index.html', './styles.css', './i18n.js', './api.js', './explorer.js', './app.js', './manifest.json', './icon.svg'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).catch(() => {}));

@@ -1,11 +1,12 @@
 {
   "name": "cinefin-desktop",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "description": "Cliente de escritorio para Jellyfin (con soporte opcional para Elementum) — Linux (.deb) y Windows (.exe)",
   "license": "GPL-3.0-only",
   "author": "bjlv00",
   "main": "main.js",
   "scripts": {
+    "sync:web": "node -e \"const fs=require('fs'),p=require('path');const src=p.resolve('..','cinefin-web'),dst=p.resolve('app');for(const f of ['index.html','styles.css','i18n.js','api.js','explorer.js','app.js','sw.js','manifest.json','icon.svg']){if(fs.existsSync(p.join(src,f)))fs.copyFileSync(p.join(src,f),p.join(dst,f));}\"",
     "start": "electron .",
     "dist:linux": "electron-builder --linux deb",
     "dist:win": "electron-builder --win nsis"
