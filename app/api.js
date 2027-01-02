@@ -5,7 +5,7 @@
   const INSIGHTS_FIELDS_LITE = 'Genres,ProductionLocations,CommunityRating,PremiereDate,PrimaryImageAspectRatio,DateCreated';
   const INSIGHTS_DB_NAME = 'cinefin_insights_db';
   const INSIGHTS_STORE = 'indexes';
-  const INSIGHTS_SCHEMA_VER = 1;
+  const INSIGHTS_SCHEMA_VER = 2;
   const INSIGHTS_FULL_REFRESH_MS = 14 * 24 * 60 * 60 * 1000;
   const INSIGHTS_DELTA_COOLDOWN_MS = 10 * 60 * 1000;
   const DETAIL_FIELDS = DEFAULT_FIELDS + ',Taglines,Studios,Tags,MediaStreams,RecursiveItemCount,ChildCount,ProviderIds,RemoteTrailers,Chapters,Trickplay';
@@ -570,8 +570,7 @@
     insightsMeta: () => Object.assign({}, insightsMeta),
     async _fetchInsightsFull(onProgress = null) {
       const all = [];
-      const maxTotal = 2500;
-      let pageSize = 150;
+      let pageSize = 200;
       let startIndex = 0;
       let totalCount = null;
       let useLiteFields = false;
@@ -589,7 +588,7 @@
         EnableUserData: true
       }), { timeoutMs: 45000 });
 
-      while (startIndex < maxTotal) {
+      while (true) {
         let res;
         try {
           res = await fetchPage(startIndex, pageSize, useLiteFields);
@@ -623,7 +622,7 @@
           if (c) all.push(c);
         }
         startIndex += pageItems.length;
-        if (onProgress) onProgress(all.length, totalCount != null ? Math.min(totalCount, maxTotal) : all.length);
+        if (onProgress) onProgress(all.length, totalCount != null ? totalCount : all.length);
         if (totalCount != null && startIndex >= totalCount) break;
       }
 
@@ -640,7 +639,7 @@
       const knownBefore = new Set(map.keys());
       let start = 0;
       const newPageSize = 100;
-      while (start < 500) {
+      while (true) {
         const res = await req(`/Users/${state.userId}/Items?` + qs({
           IncludeItemTypes: 'Movie',
           Recursive: true,
@@ -672,7 +671,7 @@
       let reconOk = true;
       let rStart = 0;
       const rPage = 500;
-      while (rStart < 5000) {
+      while (true) {
         let res;
         try {
           res = await req(`/Users/${state.userId}/Items?` + qs({
@@ -712,7 +711,7 @@
           }
         }
         // Fetch any live ID still missing locally (chunks of 50)
-        const missing = [...liveIds].filter(id => !map.has(id)).slice(0, 250);
+        const missing = [...liveIds].filter(id => !map.has(id));
         for (let i = 0; i < missing.length; i += 50) {
           const chunk = missing.slice(i, i + 50);
           const res = await req(`/Users/${state.userId}/Items?` + qs({

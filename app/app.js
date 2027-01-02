@@ -1461,7 +1461,7 @@
       const prev = new Map([[start, null]]);
       const q = [start];
       let head = 0;
-      while (head < q.length && head < 40000) {
+      while (head < q.length && head < 150000) {
         const cur = q[head++];
         const neighbors = adj.get(cur) || [];
         for (const nxt of neighbors) {
